@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>检查栅格模型风险数据</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #1a1a2e;
+            color: #eee;
+        }
+        h1 {
+            color: #4CAF50;
+        }
+        .card {
+            background: #16213e;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+        .card h2 {
+            margin-top: 0;
+            color: #00bcd4;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-right: 10px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        button:disabled {
+            background: #666;
+            cursor: not-allowed;
+        }
+        pre {
+            background: #0f0f23;
+            padding: 15px;
+            border-radius: 4px;
+            overflow-x: auto;
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        .stat-card {
+            background: rgba(255,255,255,0.05);
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #4CAF50;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: #888;
+            margin-top: 5px;
+        }
+        .error {
+            color: #f44336;
+            background: rgba(244, 67, 54, 0.1);
+            padding: 10px;
+            border-radius: 4px;
+            margin-top: 10px;
+        }
+        .success {
+            color: #4CAF50;
+            background: rgba(76, 175, 80, 0.1);
+            padding: 10px;
+            border-radius: 4px;
+            margin-top: 10px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 15px;
+        }
+        th, td {
+            padding: 8px;
+            text-align: left;
+            border-bottom: 1px solid #333;
+        }
+        th {
+            background: rgba(255,255,255,0.05);
+            color: #00bcd4;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔍 检查栅格模型风险数据</h1>
+    
+    <div class="card">
+        <h2>1. 检查数据库连接和栅格模型</h2>
+        <button onclick="checkGridModel()">检查栅格模型</button>
+        <div id="connectionStatus"></div>
+    </div>
+
+    <div class="card" id="statsCard" style="display: none;">
+        <h2>2. 风险数据统计</h2>
+        <div class="stats" id="statsGrid"></div>
+    </div>
+
+    <div class="card" id="sampleCard" style="display: none;">
+        <h2>3. 栅格单元样本数据</h2>
+        <p>显示前20个栅格单元的风险相关属性：</p>
+        <table id="sampleTable">
+            <thead>
+                <tr>
+                    <th>索引</th>
+                    <th>经度</th>
+                    <th>纬度</th>
+                    <th>riskLevel</th>
+                    <th>semanticRiskCost</th>
+                    <th>noFlyZone</th>
+                    <th>landType</th>
+                </tr>
+            </thead>
+            <tbody id="sampleBody"></tbody>
+        </table>
+    </div>
+
+    <div class="card" id="distributionCard" style="display: none;">
+        <h2>4. 风险等级分布</h2>
+        <canvas id="distributionChart" width="400" height="200"></canvas>
+    </div>
+
+    <script type="module">
+        import { gridModelsApi } from './src/utils/api.js';
+
+        const API_BASE_URL = 'http://localhost:3000/api';
+
+        window.checkGridModel = async function() {
+            const statusDiv = document.getElementById('connectionStatus');
+            statusDiv.innerHTML = '<p>⏳ 正在检查...</p>';
+
+            try {
+                // 1. 获取栅格模型
+                const response = await fetch(`${API_BASE_URL}/grid-models/scenic-grid-default`);
+                
+                if (!response.ok) {
+                    if (response.status === 404) {
+                        statusDiv.innerHTML = '<div class="error">❌ 数据库中没有栅格模型数据</div>';
+                        return;
+                    }
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const data = await response.json();
+                const geoJson = data.geoJson;
+
+                statusDiv.innerHTML = `
+                    <div class="success">✅ 栅格模型加载成功</div>
+                    <p><strong>保存时间:</strong> ${data.savedAt}</p>
+                    <p><strong>Feature数量:</strong> ${geoJson.features.length}</p>
+                `;
+
+                // 2. 统计风险数据
+                const features = geoJson.features;
+                let hasRiskLevel = 0;
+                let hasSemanticRiskCost = 0;
+                let hasNoFlyZone = 0;
+                let hasLandType = 0;
+                const riskLevelDistribution = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0 };
+
+                features.forEach(f => {
+                    const props = f.properties || {};
+                    if (Number.isFinite(props.riskLevel)) {
+                        hasRiskLevel++;
+                        const level = Math.max(0, Math.min(4, props.riskLevel));
+                        riskLevelDistribution[level]++;
+                    }
+                    if (Number.isFinite(props.semanticRiskCost)) hasSemanticRiskCost++;
+                    if (props.noFlyZone === 1) hasNoFlyZone++;
+                    if (props.landType) hasLandType++;
+                });
+
+                // 显示统计
+                document.getElementById('statsCard').style.display = 'block';
+                document.getElementById('statsGrid').innerHTML = `
+                    <div class="stat-card">
+                        <div class="stat-value">${features.length}</div>
+                        <div class="stat-label">总栅格数</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${hasRiskLevel}</div>
+                        <div class="stat-label">有riskLevel</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${hasSemanticRiskCost}</div>
+                        <div class="stat-label">有semanticRiskCost</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${hasNoFlyZone}</div>
+                        <div class="stat-label">禁飞区</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${hasLandType}</div>
+                        <div class="stat-label">有landType</div>
+                    </div>
+                `;
+
+                // 3. 显示样本数据
+                document.getElementById('sampleCard').style.display = 'block';
+                const tbody = document.getElementById('sampleBody');
+                tbody.innerHTML = '';
+                
+                const sampleFeatures = features.slice(0, 20);
+                sampleFeatures.forEach((f, idx) => {
+                    const coords = f.geometry?.coordinates || [];
+                    const props = f.properties || {};
+                    const row = tbody.insertRow();
+                    row.innerHTML = `
+                        <td>${idx}</td>
+                        <td>${coords[0]?.toFixed(6) || '-'}</td>
+                        <td>${coords[1]?.toFixed(6) || '-'}</td>
+                        <td>${props.riskLevel ?? '-'}</td>
+                        <td>${props.semanticRiskCost?.toFixed(4) ?? '-'}</td>
+                        <td>${props.noFlyZone === 1 ? '✓' : '-'}</td>
+                        <td>${props.landType || '-'}</td>
+                    `;
+                });
+
+                // 4. 显示风险等级分布
+                document.getElementById('distributionCard').style.display = 'block';
+                drawDistributionChart(riskLevelDistribution);
+
+                // 分析结果
+                if (hasRiskLevel === 0 && hasSemanticRiskCost === 0) {
+                    statusDiv.innerHTML += `
+                        <div class="error" style="margin-top: 20px;">
+                            <strong>⚠️ 问题诊断：</strong><br>
+                            栅格模型中没有风险数据！所有风险等级都会显示为默认值（黄色）。<br><br>
+                            <strong>解决方案：</strong><br>
+                            1. 需要重新运行栅格建模，并启用语义风险分析<br>
+                            2. 或在栅格建模时包含语义风险相关参数
+                        </div>
+                    `;
+                } else {
+                    const uniqueLevels = Object.keys(riskLevelDistribution).filter(k => riskLevelDistribution[k] > 0);
+                    if (uniqueLevels.length === 1) {
+                        statusDiv.innerHTML += `
+                            <div class="error" style="margin-top: 20px;">
+                                <strong>⚠️ 问题诊断：</strong><br>
+                                所有栅格的风险等级都是 ${uniqueLevels[0]}，所以显示为同一颜色。<br><br>
+                                <strong>可能原因：</strong><br>
+                                1. 建模时没有正确计算风险等级<br>
+                                2. 所有区域的风险类型相同<br>
+                                3. 语义风险模型参数设置不当
+                            </div>
+                        `;
+                    } else {
+                        statusDiv.innerHTML += `
+                            <div class="success" style="margin-top: 20px;">
+                                <strong>✅ 风险数据正常：</strong><br>
+                                检测到 ${uniqueLevels.length} 种不同的风险等级，应该会显示不同颜色。<br>
+                                如果仍然显示同一颜色，请检查前端可视化代码。
+                            </div>
+                        `;
+                    }
+                }
+
+            } catch (error) {
+                statusDiv.innerHTML = `
+                    <div class="error">
+                        ❌ 检查失败: ${error.message}<br>
+                        <small>请确认后端服务正在运行: <code>cd backend && npm run start:dev</code></small>
+                    </div>
+                `;
+                console.error('检查失败:', error);
+            }
+        };
+
+        function drawDistributionChart(distribution) {
+            const canvas = document.getElementById('distributionChart');
+            const ctx = canvas.getContext('2d');
+            
+            const labels = ['未分类', '等级1\n(安全)', '等级2\n(中等)', '等级3\n(危险)', '等级4\n(极危险)'];
+            const colors = ['#666', '#44c4a1', '#f4c95d', '#ff8c42', '#ff4d6d'];
+            const values = [distribution[0] || 0, distribution[1] || 0, distribution[2] || 0, distribution[3] || 0, distribution[4] || 0];
+            
+            const maxVal = Math.max(...values);
+            const barWidth = 60;
+            const gap = 20;
+            const startX = 50;
+            const startY = 20;
+            const chartHeight = 150;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 绘制条形图
+            values.forEach((val, idx) => {
+                const barHeight = maxVal > 0 ? (val / maxVal) * chartHeight : 0;
+                const x = startX + idx * (barWidth + gap);
+                const y = startY + chartHeight - barHeight;
+                
+                // 条形
+                ctx.fillStyle = colors[idx];
+                ctx.fillRect(x, y, barWidth, barHeight);
+                
+                // 标签
+                ctx.fillStyle = '#888';
+                ctx.font = '10px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(labels[idx], x + barWidth / 2, startY + chartHeight + 15);
+                
+                // 数值
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 11px Arial';
+                ctx.fillText(val.toString(), x + barWidth / 2, y - 5);
+            });
+        }
+    </script>
+</body>
+</html>

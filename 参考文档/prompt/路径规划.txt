@@ -1,0 +1,120 @@
+我正在开发一个基于 Cesium 的无人机航拍路径规划系统。目前已经完成了景区三维模型加载以及二维栅格环境建模，具体情况如下：
+
+系统环境：
+
+* 前端框架：JavaScript
+* 三维引擎：Cesium
+* 已加载 3D Tiles 景区模型
+* 已完成二维栅格建模
+
+当前已有数据结构：
+
+1. grid[Nx][Ny]
+   每个栅格对象包含以下属性：
+   {
+   lon: 栅格中心经度,
+   lat: 栅格中心纬度,
+   groundHeight: 地形高度,
+   modelHeight: 三维模型高度,
+   obstacle: 是否为障碍物（0/1）,
+   riskCost: 风险权重
+   }
+
+2. obstacleMap[Nx][Ny]
+   表示障碍物地图：
+   0 = 可通行
+   1 = 障碍物
+
+3. riskMap[Nx][Ny]
+   表示风险权重矩阵。
+
+目标任务：
+
+请编写完整 JavaScript 代码，实现无人机路径规划模块，要求如下：
+
+一、起点终点输入
+
+输入为两个经纬度坐标：
+
+start = { lon, lat }
+goal = { lon, lat }
+
+需要将经纬度坐标转换为栅格坐标：
+
+i = floor((lon - lonMin) / dlon)
+j = floor((lat - latMin) / dlat)
+
+二、实现改进 A* 路径规划算法
+
+使用 8 邻域搜索：
+
+[1,0], [-1,0], [0,1], [0,-1],
+[1,1], [-1,-1], [1,-1], [-1,1]
+
+代价函数定义为：
+
+f(n) = g(n) + h(n) + λ * riskCost
+
+其中：
+
+g(n)：从起点到当前节点的路径代价
+h(n)：启发函数（欧氏距离）
+riskCost：栅格风险权重
+λ：风险系数，取 5
+
+算法要求：
+
+* 使用 openSet / closedSet
+* 避开 obstacleMap 中的障碍物
+* 返回最优路径
+
+三、路径转换
+
+A* 输出为栅格路径：
+
+[(i1,j1),(i2,j2)...]
+
+需要转换为经纬度路径：
+
+[
+lon,
+lat,
+height
+]
+
+其中：
+
+height = groundHeight + 30m
+
+四、Cesium 可视化
+
+在 Cesium 场景中绘制路径：
+
+viewer.entities.add({
+polyline:{
+positions: Cesium.Cartesian3.fromDegreesArrayHeights(path),
+width:4,
+material:Cesium.Color.YELLOW
+}
+})
+
+五、最终输出
+
+代码需要包含：
+
+1 完整 A* 算法实现
+2 经纬度 → 栅格坐标转换函数
+3 栅格路径 → 经纬度路径转换函数
+4 Cesium 路径可视化
+5 示例调用代码
+
+示例：
+
+const path = planDronePath(start, goal);
+
+要求：
+
+* 输出完整 JavaScript 示例代码
+* 代码结构清晰
+* 可以直接在 Cesium 项目中运行
+* 包含必要注释

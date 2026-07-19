@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>栅格模型API测试</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .test-section {
+            background: white;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h2 {
+            color: #333;
+            border-bottom: 2px solid #3b82f6;
+            padding-bottom: 10px;
+        }
+        button {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            margin: 5px;
+            font-size: 14px;
+        }
+        button:hover {
+            background: #2563eb;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .result {
+            background: #f8f9fa;
+            padding: 15px;
+            margin-top: 10px;
+            border-radius: 6px;
+            border: 1px solid #dee2e6;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        .success {
+            color: #10b981;
+            font-weight: bold;
+        }
+        .error {
+            color: #ef4444;
+            font-weight: bold;
+        }
+        .info {
+            color: #3b82f6;
+        }
+        .loading {
+            color: #f59e0b;
+        }
+    </style>
+</head>
+<body>
+    <h1>🧪 二维栅格模型API测试工具</h1>
+    
+    <div class="test-section">
+        <h2>1. 检查后端服务</h2>
+        <button onclick="testBackendHealth()">测试后端连接</button>
+        <div id="health-result" class="result"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>2. 获取栅格模型</h2>
+        <input type="text" id="grid-key" value="scenic-grid-default" placeholder="栅格模型key" style="padding: 8px; width: 300px; margin: 5px;">
+        <button onclick="getGridModel()">获取栅格模型</button>
+        <div id="get-result" class="result"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>3. 创建测试栅格模型</h2>
+        <button onclick="createTestGridModel()">创建测试数据</button>
+        <button onclick="deleteGridModel()">删除栅格模型</button>
+        <div id="create-result" class="result"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>4. 数据库查询（需手动执行）</h2>
+        <div class="result">
+<span class="info">-- 连接数据库</span>
+psql -h localhost -p 5433 -U postgres -d "route planning"
+
+<span class="info">-- 查看所有栅格模型</span>
+SELECT key, updated_at, jsonb_array_length(geo_json->'features') as feature_count
+FROM grid_models
+ORDER BY updated_at DESC;
+
+<span class="info">-- 查看特定栅格模型</span>
+SELECT key, updated_at, geo_json->'metadata' as metadata
+FROM grid_models
+WHERE key = 'scenic-grid-default';
+
+<span class="info">-- 删除栅格模型</span>
+DELETE FROM grid_models WHERE key = 'test-grid';
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+        
+        function log(elementId, message, type = 'info') {
+            const element = document.getElementById(elementId);
+            const timestamp = new Date().toLocaleTimeString();
+            const classMap = {
+                'success': 'success',
+                'error': 'error',
+                'info': 'info',
+                'loading': 'loading'
+            };
+            element.innerHTML = `<span class="${classMap[type]}">[${timestamp}] ${message}</span>`;
+        }
+
+        async function testBackendHealth() {
+            const resultId = 'health-result';
+            log(resultId, '正在测试后端连接...', 'loading');
+            
+            try {
+                const response = await fetch(`${API_BASE}/routes`);
+                if (response.ok) {
+                    const data = await response.json();
+                    log(resultId, '✅ 后端服务正常\n\n返回数据:\n' + JSON.stringify(data, null, 2), 'success');
+                } else {
+                    log(resultId, `❌ 后端响应错误: ${response.status}`, 'error');
+                }
+            } catch (error) {
+                log(resultId, `❌ 无法连接到后端服务\n错误: ${error.message}\n\n请检查:\n1. 后端是否启动 (npm run start:dev)\n2. 后端端口是否正确 (默认3000)`, 'error');
+            }
+        }
+
+        async function getGridModel() {
+            const resultId = 'get-result';
+            const key = document.getElementById('grid-key').value || 'scenic-grid-default';
+            
+            log(resultId, `正在获取栅格模型: ${key}...`, 'loading');
+            
+            try {
+                const response = await fetch(`${API_BASE}/grid-models/${key}`);
+                
+                if (response.status === 404) {
+                    log(resultId, `⚠️ 栅格模型 "${key}" 不存在\n\n这是正常的，如果还没有执行过栅格建模。`, 'info');
+                    return;
+                }
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                const summary = {
+                    key: data.key,
+                    savedAt: data.savedAt,
+                    featureCount: data.geoJson?.features?.length || 0,
+                    metadata: data.geoJson?.metadata
+                };
+                
+                log(resultId, 
+                    `✅ 栅格模型加载成功\n\n` +
+                    `摘要信息:\n${JSON.stringify(summary, null, 2)}\n\n` +
+                    `完整数据:\n${JSON.stringify(data, null, 2).substring(0, 2000)}...`,
+                    'success'
+                );
+            } catch (error) {
+                log(resultId, `❌ 获取栅格模型失败\n错误: ${error.message}`, 'error');
+            }
+        }
+
+        async function createTestGridModel() {
+            const resultId = 'create-result';
+            log(resultId, '正在创建测试栅格模型...', 'loading');
+            
+            // 创建一个简单的测试GeoJSON
+            const testGeoJson = {
+                type: 'FeatureCollection',
+                metadata: {
+                    gridCols: 3,
+                    gridRows: 3,
+                    cellSize: 5,
+                    bounds: {
+                        minLon: 113.8968,
+                        maxLon: 113.8976,
+                        minLat: 34.0809,
+                        maxLat: 34.0815
+                    }
+                },
+                features: []
+            };
+            
+            // 生成9个测试栅格点
+            for (let i = 0; i < 3; i++) {
+                for (let j = 0; j < 3; j++) {
+                    const lon = 113.8968 + i * 0.0004;
+                    const lat = 34.0809 + j * 0.0002;
+                    
+                    testGeoJson.features.push({
+                        type: 'Feature',
+                        geometry: {
+                            type: 'Point',
+                            coordinates: [lon, lat]
+                        },
+                        properties: {
+                            col: i,
+                            row: j,
+                            lon: lon,
+                            lat: lat,
+                            altitude: 100 + Math.random() * 50,
+                            terrainHeight: 95,
+                            modelHeight: 105,
+                            obstacle: 0,
+                            insideModelRange: true
+                        }
+                    });
+                }
+            }
+            
+            try {
+                const response = await fetch(`${API_BASE}/grid-models/test-grid`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ geoJson: testGeoJson })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                log(resultId, 
+                    `✅ 测试栅格模型创建成功\n\n` +
+                    `返回数据:\n${JSON.stringify(data, null, 2)}`,
+                    'success'
+                );
+            } catch (error) {
+                log(resultId, `❌ 创建测试栅格模型失败\n错误: ${error.message}`, 'error');
+            }
+        }
+
+        async function deleteGridModel() {
+            const resultId = 'create-result';
+            log(resultId, '正在删除栅格模型...', 'loading');
+            
+            try {
+                const response = await fetch(`${API_BASE}/grid-models/test-grid`, {
+                    method: 'DELETE'
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                log(resultId, 
+                    `✅ 栅格模型删除成功\n\n` +
+                    `返回数据:\n${JSON.stringify(data, null, 2)}`,
+                    'success'
+                );
+            } catch (error) {
+                log(resultId, `❌ 删除栅格模型失败\n错误: ${error.message}`, 'error');
+            }
+        }
+
+        // 页面加载时自动测试后端
+        window.addEventListener('load', () => {
+            setTimeout(testBackendHealth, 500);
+        });
+    </script>
+</body>
+</html>

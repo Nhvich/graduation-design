@@ -1,0 +1,72 @@
+我正在进行无人机路径规划研究，目前已经在 Cesium 中加载了一个 3D Tiles 景区三维模型。请编写完整的 JavaScript 示例代码，实现二维栅格环境建模，用于后续路径规划和风险权重计算。
+
+环境条件：
+
+* 使用 Cesium 场景。
+* 已成功加载 3D Tiles 模型 tileset。
+* 地形数据由 Cesium terrainProvider 提供。
+
+任务目标：
+将三维景区模型离散为二维栅格地图，用于无人机路径规划算法（如 A* 算法）。
+
+具体要求：
+
+1. 研究区域范围获取
+
+   * 通过 tileset.boundingSphere 获取模型范围。
+   * 根据 boundingSphere.center 和 radius 计算研究区域的经纬度边界。
+
+2. 设置栅格分辨率
+
+   * 栅格大小设置为 1 米或 2 米。
+   * 根据研究区域大小计算栅格数量 Nx 和 Ny。
+
+3. 构建二维栅格数据结构
+   创建 grid[Nx][Ny] 数组，每个栅格包含以下字段：
+   {
+   lon: 栅格中心经度,
+   lat: 栅格中心纬度,
+   groundHeight: 地形高度,
+   modelHeight: 三维模型高度,
+   obstacle: 是否为障碍物,
+   riskCost: 风险权重
+   }
+
+4. 计算每个栅格中心点坐标
+   根据研究区域经纬度范围计算每个栅格中心点的经纬度。
+
+5. 采样地形高度
+   使用 Cesium.sampleTerrainMostDetailed 获取每个栅格中心点的地形高度。
+
+6. 计算三维模型高度
+
+   * 从栅格中心点上方 200m 处向下发射射线。
+   * 使用 viewer.scene.pickFromRay 获取 3D Tiles 模型表面高度。
+   * 得到 modelHeight。
+
+7. 判断障碍物
+
+   * 计算高度差：delta = modelHeight - groundHeight。
+   * 如果 delta > 2m，则认为该栅格为建筑或障碍物。
+   * obstacle = 1，否则 obstacle = 0。
+
+8. 风险权重计算
+   根据栅格与障碍物距离计算风险权重：
+   riskCost = α / (distance + 1) + β
+   其中 α=10，β=1。
+
+9. 数据输出
+
+   * 输出完整 grid 二维数组。
+   * 同时生成 obstacleMap 和 riskMap。
+
+10. 可视化
+
+* 在 Cesium 场景中绘制栅格中心点。
+* 障碍栅格用红色显示，可通行栅格用绿色显示。
+
+最终输出内容：
+
+* 完整 JavaScript 代码
+* grid 数据结构示例
+* 在 Cesium 中运行的示例
